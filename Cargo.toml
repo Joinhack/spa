@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["spa", "spa-common", "spa-ebpf"]
-default-members = ["spa", "spa-common"]
+members = ["spa", "spa-client", "spa-common", "spa-ebpf"]
+default-members = ["spa", "spa-client", "spa-common"]
 
 [workspace.package]
 license = "MIT OR Apache-2.0"

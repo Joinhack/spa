@@ -1,0 +1,23 @@
+[package]
+name = "spa-client"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+spa-common = { path = "../spa-common" }
+anyhow = { workspace = true, default-features = true }
+clap = { workspace = true, features = ["derive", "help", "usage", "error-context"] }
+env_logger = { workspace = true }
+hmac = { workspace = true }
+log = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
+
+[lib]
+name = "spa_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spa-knock"
+path = "src/main.rs"

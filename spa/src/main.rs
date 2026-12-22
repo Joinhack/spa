@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use aya::{
     Ebpf,
     maps::{Array, HashMap as BpfHashMap, MapData, RingBuf},
@@ -7,20 +7,19 @@ use aya::{
 use clap::{Parser, Subcommand, ValueEnum};
 use hmac::{Hmac, Mac};
 use log::{debug, info, warn};
-use rand::RngCore as _; // `fill_bytes` on ThreadRng
 use sha2::Sha256;
 use spa_common::{
     CFG_ENFORCE, CFG_L1_KEY_HIGH, CFG_L1_KEY_LOW, CFG_PROTECTED_PORT, CFG_SPA_PORT, HMAC_LEN,
     HMAC_OFFSET, L1_TAG_OFFSET, MSG_KNOCK, OFF_ACCESS_IP, OFF_DURATION, OFF_NONCE, OFF_TIMESTAMP,
-    PACKET_LEN, SPA_MAGIC, SPA_VERSION, SpaEvent,
+    SPA_MAGIC, SPA_VERSION, SpaEvent,
 };
+use spa_client::{KnockOpt, epoch_secs, generate_key, knock, load_key};
 use std::{
     collections::HashMap as StdHashMap,
-    fs,
     mem::size_of,
-    net::{Ipv4Addr, UdpSocket},
+    net::Ipv4Addr,
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     io::unix::AsyncFd,
@@ -112,27 +111,6 @@ struct ServeOpt {
     xdp_mode: XdpModeOpt,
 }
 
-#[derive(Debug, Parser)]
-struct KnockOpt {
-    /// Address of the protected host
-    #[arg(short, long)]
-    server: Ipv4Addr,
-
-    #[arg(long, default_value_t = 55555)]
-    spa_port: u16,
-
-    #[arg(long, default_value = "/etc/spa/spa.key")]
-    key_file: PathBuf,
-
-    /// Requested grant lifetime in seconds (clamped by the daemon)
-    #[arg(long, default_value_t = 30)]
-    duration: u16,
-
-    /// IP to authorize; must match the UDP source. Omit to authorize the source.
-    #[arg(long)]
-    access_ip: Option<Ipv4Addr>,
-}
-
 #[derive(Debug, Clone, Copy)]
 struct ServeConfig {
     grant_ttl: u64,
@@ -174,12 +152,9 @@ async fn main() -> Result<()> {
 
     match Opt::parse().command {
         Command::Serve(opt) => serve(opt).await,
-        Command::Knock(opt) => knock(opt),
+        Command::Knock(opt) => knock(&opt),
         Command::Keygen => {
-            let mut key = [0u8; 32];
-            let mut rng = rand::rng();
-            rng.fill_bytes(&mut key);
-            for byte in key {
+            for byte in generate_key() {
                 print!("{byte:02x}");
             }
             println!();
@@ -393,81 +368,6 @@ fn cleanup(allowed: &mut AllowedMap) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn knock(opt: KnockOpt) -> Result<()> {
-    let key = load_key(&opt.key_file)?;
-    let packet = build_packet(&key, opt.duration, opt.access_ip)?;
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
-    socket.send_to(&packet, (opt.server, opt.spa_port))?;
-    info!("knock sent to {}:{}", opt.server, opt.spa_port);
-    Ok(())
-}
-
-fn build_packet(
-    key: &[u8; 32],
-    duration: u16,
-    access_ip: Option<Ipv4Addr>,
-) -> Result<[u8; PACKET_LEN]> {
-    let mut packet = [0u8; PACKET_LEN];
-    packet[0..4].copy_from_slice(&SPA_MAGIC);
-    packet[4] = SPA_VERSION;
-    packet[5] = MSG_KNOCK;
-    packet[OFF_TIMESTAMP..OFF_TIMESTAMP + 8].copy_from_slice(&epoch_secs().to_be_bytes());
-
-    let mut nonce = [0u8; 16];
-    let mut rng = rand::rng();
-    rng.fill_bytes(&mut nonce);
-    packet[OFF_NONCE..OFF_NONCE + 16].copy_from_slice(&nonce);
-
-    let access = access_ip
-        .map(|ip| u32::from_be_bytes(ip.octets()))
-        .unwrap_or(0);
-    packet[OFF_ACCESS_IP..OFF_ACCESS_IP + 4].copy_from_slice(&access.to_be_bytes());
-    packet[OFF_DURATION..OFF_DURATION + 2].copy_from_slice(&duration.to_be_bytes());
-
-    let l1_key = u64::from_le_bytes(key[..8].try_into().unwrap());
-    let tag = spa_common::l1_tag(l1_key, &packet);
-    packet[L1_TAG_OFFSET..L1_TAG_OFFSET + 8].copy_from_slice(&tag.to_le_bytes());
-
-    let mut mac = HmacSha256::new_from_slice(key).context("invalid HMAC key length")?;
-    mac.update(&packet[..HMAC_OFFSET]);
-    let tag = mac.finalize().into_bytes();
-    packet[HMAC_OFFSET..HMAC_OFFSET + HMAC_LEN].copy_from_slice(&tag);
-    Ok(packet)
-}
-
-fn load_key(path: &PathBuf) -> Result<[u8; 32]> {
-    let contents =
-        fs::read_to_string(path).with_context(|| format!("reading key file {}", path.display()))?;
-    let hex = contents.trim();
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("{} must contain exactly 64 hex characters", path.display());
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if fs::metadata(path)?.mode() & 0o077 != 0 {
-            warn!(
-                "{} is readable by group/other, chmod 600 it",
-                path.display()
-            );
-        }
-    }
-
-    let mut key = [0u8; 32];
-    for (i, chunk) in hex.as_bytes().chunks(2).enumerate() {
-        key[i] = u8::from_str_radix(std::str::from_utf8(chunk)?, 16)?;
-    }
-    Ok(key)
-}
-
-fn epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock is before the unix epoch")
-        .as_secs()
 }
 
 /// Nanoseconds on CLOCK_MONOTONIC, the same clock `bpf_ktime_get_ns` uses.

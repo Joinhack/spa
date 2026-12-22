@@ -667,9 +667,24 @@ dependencies = [
  "log",
  "rand",
  "sha2",
+ "spa-client",
  "spa-common",
  "spa-ebpf",
  "tokio",
+]
+
+[[package]]
+name = "spa-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "hmac",
+ "log",
+ "rand",
+ "sha2",
+ "spa-common",
 ]
 
 [[package]]

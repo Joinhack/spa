@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 spa-common = { path = "../spa-common", features = ["user"] }
+spa-client = { path = "../spa-client" }
 anyhow = { workspace = true, default-features = true }
 aya = { workspace = true }
 clap = { workspace = true, features = ["derive"] }

@@ -19,9 +19,12 @@
 ```
 .
 ├── Cargo.toml            # workspace 定义与依赖版本
-├── spa/                  # 用户态 CLI + 守护进程（serve / knock / keygen）
+├── spa/                  # 服务端 CLI + 守护进程（serve / knock / keygen），仅 Linux
 │   ├── src/main.rs
 │   └── build.rs          # 通过 aya-build 编译并内嵌 spa-ebpf
+├── spa-client/           # 独立客户端 crate（spa-knock），纯用户态、跨平台
+│   ├── src/lib.rs        # 组包 / 密钥加载 / 发送，供 spa-client 与 spa 复用
+│   └── src/main.rs       # spa-knock 二进制入口
 ├── spa-common/           # no_std 共享协议定义：报文布局、常量、L1 tag、事件结构
 │   └── src/lib.rs
 ├── spa-ebpf/             # XDP 程序（no_std / no_main）
@@ -62,6 +65,19 @@
 
 ## 构建
 
+项目分为**服务端**（`spa`，依赖 XDP/eBPF，仅 Linux）和**独立客户端**（`spa-knock`，纯用户态，跨平台）。
+
+### 客户端 `spa-knock`（macOS / Linux / Windows 均可）
+
+客户端只做组包 + HMAC + UDP 发送，不依赖 `aya` 或 eBPF 工具链，可直接在本机构建：
+
+```bash
+cargo build --release --package spa-client
+# 产物：target/release/spa-knock
+```
+
+### 服务端 `spa`（仅 Linux）
+
 需要 **Linux** 环境（XDP 是 Linux 内核特性）、Rust nightly 工具链与 `bpf-linker`：
 
 ```bash
@@ -73,7 +89,7 @@ cargo build --release --package spa
 
 构建产物为 `target/release/spa`；`spa/build.rs` 会自动调用 nightly 编译 eBPF crate 并把结果嵌入二进制。
 
-> 在 macOS 上只能做交叉编译/代码检查，运行需要 Linux 主机且内核支持 XDP 与 BTF。
+> 在 macOS 上无法构建服务端 `spa`（`aya` 依赖 Linux netlink 常量且 eBPF 需 `bpf-linker`），但客户端 `spa-knock` 可以原生构建并运行。服务端运行需要 Linux 主机且内核支持 XDP 与 BTF。
 
 ## 使用
 
@@ -122,13 +138,17 @@ sudo spa serve ... --enforce
 
 ### 3. 客户端敲门
 
+在客户端机器（含 macOS）上用独立的 `spa-knock`：
+
 ```bash
-spa knock \
+spa-knock \
   --server <服务端 IP> \
   --spa-port 55555 \
   --key-file /etc/spa/spa.key \
   --duration 30
 ```
+
+Linux 服务端二进制上的 `spa knock` 子命令行为完全相同（两者共用同一份客户端逻辑）。
 
 随后在有效期内连接受保护端口即可：
 
