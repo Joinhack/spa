@@ -1,0 +1,30 @@
+# The eBPF program runs in the HOST kernel: privileged + host network/pid
+# namespaces are what let this container attach XDP to the host's NIC and
+# therefore affect host traffic. Review the privileges before deploying.
+services:
+  spa:
+    build: .
+    image: spa-ebpf:latest
+    container_name: spa
+    network_mode: host
+    pid: host
+    privileged: true
+    ulimits:
+      memlock: -1
+    volumes:
+      # bpffs and kernel BTF/debug info from the host
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      # 32-byte HMAC key as 64 hex characters; create with `spa keygen`, chmod 600
+      - ./spa.key:/etc/spa/spa.key:ro
+    command:
+      - serve
+      - --iface=enp0s8
+      - --spa-port=55555
+      - --protected-port=22
+      - --key-file=/etc/spa/spa.key
+      - --xdp-mode=default
+      - --enforce
+      # Replace with the admin's public IP to avoid locking yourself out.
+      - --safety-ip=192.0.2.10
+    restart: unless-stopped

@@ -1,0 +1,35 @@
+[package]
+name = "spa"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+spa-common = { path = "../spa-common", features = ["user"] }
+anyhow = { workspace = true, default-features = true }
+aya = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+env_logger = { workspace = true }
+libc = { workspace = true }
+log = { workspace = true }
+tokio = { workspace = true, features = [
+    "macros",
+    "rt",
+    "rt-multi-thread",
+    "net",
+    "signal",
+    "time",
+] }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+rand = { workspace = true }
+
+[build-dependencies]
+anyhow = { workspace = true }
+aya-build = { workspace = true }
+cargo_metadata = { workspace = true }
+spa-ebpf = { path = "../spa-ebpf" }
+
+[[bin]]
+name = "spa"
+path = "src/main.rs"
